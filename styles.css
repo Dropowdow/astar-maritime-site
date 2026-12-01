@@ -1359,3 +1359,47 @@ html { overflow-x: clip; max-width: 100%; }
 .footer-copy {
   overflow-wrap: anywhere;
 }
+
+/* WhatsApp click-to-chat */
+.btn-whatsapp {
+  background: #128C7E;
+  color: var(--white);
+  border-color: #128C7E;
+  gap: 0.55rem;
+}
+.btn-whatsapp:hover {
+  background: #0E7A6F;
+  border-color: #0E7A6F;
+  color: var(--white);
+}
+.btn-whatsapp svg { flex-shrink: 0; }
+
+.wa-float {
+  display: none;
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right, 0px));
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  background: #128C7E;
+  color: var(--white);
+  box-shadow: 0 6px 18px rgba(10, 36, 99, 0.28);
+  text-decoration: none;
+}
+.wa-float:hover,
+.wa-float:focus-visible {
+  background: #0E7A6F;
+  color: var(--white);
+  text-decoration: none;
+}
+.wa-float svg { width: 1.7rem; height: 1.7rem; }
+
+@media (max-width: 47.99rem) {
+  .wa-float { display: inline-flex; }
+  body { padding-bottom: 4.5rem; }
+  body:has(.contact-grid) { padding-bottom: 0; }
+}
