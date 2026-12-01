@@ -3,9 +3,24 @@
   var toggle = document.querySelector(".nav-toggle");
   var nav = document.getElementById("site-nav");
   var links = nav ? nav.querySelectorAll("a") : [];
-  var form = document.getElementById("contact-form");
-  var success = document.getElementById("form-success");
+  var form = document.getElementById("rfq-form") || document.getElementById("contact-form");
+  var statusEl = document.getElementById("form-status");
   var errorEl = document.getElementById("form-error");
+
+  /* === Form delivery =======================================================
+   * Set FORM_ENDPOINT to your form service URL. The RFQ form will POST to it
+   * (including any attached requisition). Until this is set, the form opens a
+   * pre-filled email instead. It will not show a "sent" message unless the
+   * form service actually accepts the request.
+   *
+   * Examples:
+   *   Formspree:  "https://formspree.io/f/xxxxxxxx"
+   *   Web3Forms: "https://api.web3forms.com/submit?access_key=YOUR_KEY"
+   *              (the access_key query parameter is sent as a form field)
+   *
+   * When a form service is set up, put its URL in FORM_ENDPOINT below, including quotes.
+   * ======================================================================= */
+  var FORM_ENDPOINT = "";
 
   function setMenu(open) {
     if (!header || !toggle) return;
@@ -35,22 +50,170 @@
     if (header && !header.contains(event.target)) setMenu(false);
   });
 
+  function fieldValue(name) {
+    var el = form.elements[name];
+    if (!el) return "";
+    if (el.length && el[0] && el[0].type === "checkbox") {
+      return Array.prototype.filter.call(el, function (box) { return box.checked; })
+        .map(function (box) { return box.value; }).join(", ");
+    }
+    return (el.value || "").trim();
+  }
+
+  function selectedServices() {
+    return Array.prototype.filter.call(form.querySelectorAll('input[name="services"]:checked'), function (box) {
+      return true;
+    }).map(function (box) { return box.value; });
+  }
+
+  function showStatus(message, isError) {
+    if (!statusEl) return;
+    statusEl.hidden = false;
+    statusEl.classList.toggle("is-error", !!isError);
+    statusEl.innerHTML = message;
+  }
+
+  function hideStatus() {
+    if (!statusEl) return;
+    statusEl.hidden = true;
+    statusEl.textContent = "";
+    statusEl.classList.remove("is-error");
+  }
+
+  function validEmail(value) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  }
+
+  function validateRfq() {
+    var company = fieldValue("company");
+    var name = fieldValue("name");
+    var email = fieldValue("email");
+    var vessel = fieldValue("vessel");
+    var port = fieldValue("port");
+    var items = fieldValue("items");
+    var imo = fieldValue("imo");
+    var services = selectedServices();
+    if (!company || !name || !email || !validEmail(email) || !vessel || !port || !items || !services.length) {
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = "Please complete the required fields, including a valid email address, a port and at least one service.";
+      }
+      return false;
+    }
+    if (imo && !/^[0-9]{7}$/.test(imo)) {
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = "The IMO number should be seven digits, or left blank.";
+      }
+      return false;
+    }
+    if (errorEl) errorEl.hidden = true;
+    return true;
+  }
+
+  function rfqBody() {
+    var lines = [
+      "Port Said quote request",
+      "",
+      "Company: " + fieldValue("company"),
+      "Name: " + fieldValue("name"),
+      "Email: " + fieldValue("email"),
+      "Phone / WhatsApp: " + (fieldValue("phone") || "(not given)"),
+      "Vessel: " + fieldValue("vessel"),
+      "IMO: " + (fieldValue("imo") || "(not given)"),
+      "ETA: " + (fieldValue("eta") || "(not given)"),
+      "Port: " + fieldValue("port"),
+      "Services: " + selectedServices().join(", "),
+      "",
+      "Items / notes:",
+      fieldValue("items")
+    ];
+    return lines.join("\n");
+  }
+
+  function endpointIsReady(value) {
+    if (!value) return false;
+    value = value.trim();
+    if (!value) return false;
+    if (value.indexOf("http") !== 0) return false;
+    return true;
+  }
+
+  function parseEndpoint(raw) {
+    var url = raw.trim();
+    var accessKey = "";
+    try {
+      var parsed = new URL(url);
+      if (parsed.searchParams.get("access_key")) {
+        accessKey = parsed.searchParams.get("access_key");
+        parsed.searchParams.delete("access_key");
+        url = parsed.toString();
+      }
+    } catch (err) {}
+    return { url: url, accessKey: accessKey };
+  }
+
+  function openMailtoFallback(withAttachmentNote) {
+    var to = "info@astarmaritimeservices.com";
+    var vessel = fieldValue("vessel") || "quote request";
+    var subject = "RFQ: " + vessel + " — " + fieldValue("port");
+    var body = rfqBody();
+    if (withAttachmentNote) {
+      body += "\n\n(A file was selected on the form. Please attach it to this email before sending — a mailto link cannot include the file.)";
+    }
+    var href = "mailto:" + to + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+    window.location.href = href;
+    var note = "Your email app should open with this request filled in. If it does not, send the same details to <a href=\"mailto:info@astarmaritimeservices.com\">info@astarmaritimeservices.com</a>.";
+    if (withAttachmentNote) {
+      note += " Please attach your requisition or stores list to the email before you send it.";
+    }
+    showStatus(note, false);
+  }
+
+  function postToEndpoint(raw) {
+    var parsed = parseEndpoint(raw);
+    var data = new FormData(form);
+    // Collect checkbox values into one field for services that expect a single string
+    data.set("services", selectedServices().join(", "));
+    data.set("subject", "RFQ: " + (fieldValue("vessel") || "quote request") + " — " + fieldValue("port"));
+    if (parsed.accessKey) data.set("access_key", parsed.accessKey);
+    data.set("from_name", fieldValue("name"));
+    data.set("replyto", fieldValue("email"));
+
+    var submitBtn = form.querySelector('[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    showStatus("Sending your request…", false);
+
+    fetch(parsed.url, {
+      method: "POST",
+      body: data,
+      headers: { "Accept": "application/json" }
+    }).then(function (response) {
+      if (!response.ok) throw new Error("Form service returned " + response.status);
+      form.reset();
+      showStatus("Thank you. Your request has been sent. We will come back to you as soon as we can.", false);
+    }).catch(function () {
+      showStatus("We could not send the form just now. You can try again, or email <a href=\"mailto:info@astarmaritimeservices.com\">info@astarmaritimeservices.com</a> with the same details.", true);
+    }).then(function () {
+      if (submitBtn) submitBtn.disabled = false;
+    });
+  }
+
   if (form) {
     form.addEventListener("submit", function (event) {
       event.preventDefault();
-      var name = form.elements.name.value.trim();
-      var email = form.elements.email.value.trim();
-      var message = form.elements.message.value.trim();
-      var validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-      if (!name || !email || !message || !validEmail) {
-        if (errorEl) errorEl.hidden = false;
+      hideStatus();
+      if (!validateRfq()) return;
+      var fileInput = form.elements.attachment;
+      var hasFile = fileInput && fileInput.files && fileInput.files.length > 0;
+      if (endpointIsReady(FORM_ENDPOINT)) {
+        postToEndpoint(FORM_ENDPOINT);
         return;
       }
-      if (errorEl) errorEl.hidden = true;
-      form.hidden = true;
-      if (success) success.hidden = false;
+      openMailtoFallback(hasFile);
     });
   }
+
 
   /* Fleet photo carousel: scroll-snap + drag, arrows, dots, thumbs, keyboard */
   var carousel = document.querySelector("[data-carousel]");
@@ -107,8 +270,11 @@
           else thumb.removeAttribute("aria-current");
         });
         var activeThumb = thumbsWrap.children[index];
-        if (activeThumb && activeThumb.scrollIntoView) {
-          activeThumb.scrollIntoView({ inline: "center", block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
+        if (activeThumb) {
+          thumbsWrap.scrollTo({
+            left: activeThumb.offsetLeft - (thumbsWrap.clientWidth - activeThumb.clientWidth) / 2,
+            behavior: reduceMotion ? "auto" : "smooth"
+          });
         }
       }
       if (status) status.textContent = (index + 1) + " of " + slides.length + " — " + captionFor(index);
